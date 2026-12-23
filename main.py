@@ -37,6 +37,18 @@ def get_base_url():
     try: return request.host_url.rstrip("/")
     except: return "https://wrox-bot.onrender.com"
 
+# ---------- 5 DAKİKADA BİR KONTROL (RENDER UYANIK TUTMA) ----------
+def keep_alive_loop():
+    time.sleep(15)
+    while True:
+        try:
+            url = get_base_url()
+            r = requests.get(url, timeout=10)
+            logging.info(f"[KEEP-ALIVE] {url} -> {r.status_code}")
+        except Exception as e:
+            logging.warning(f"[KEEP-ALIVE] Hata: {e}")
+        time.sleep(300)  # 5 dakika (300 saniye)
+
 # ---------- IP KORUMASI ----------
 ip_req = defaultdict(list)
 blocked_ips = set()
@@ -50,7 +62,7 @@ def check_ip(ip):
         blocked_ips.add(ip); abort(429, "Limit")
     ip_req[ip].append(now)
 
-# ---------- HTML ----------
+# ---------- HTML / CSS ----------
 BASE_CSS = """<style>
 *{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 body{background:#000;color:#fff;min-height:100vh}
@@ -170,7 +182,7 @@ document.getElementById('val').onkeypress=e=>{if(e.key==='Enter')document.getEle
 # ---------- ROUTES ----------
 @flask_app.route("/")
 def home():
-    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX</h1><p>Site açmak için Telegram botunu kullan.</p></body>"
+    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX</h1><p>Çalışıyor.</p></body>"
 
 @flask_app.route("/u/<username>", methods=["GET", "POST"])
 def user_site(username):
@@ -186,16 +198,14 @@ def user_site(username):
             resp.set_cookie("wrox_auth", pw_hash, max_age=60*60*24*7, httponly=True)
             return resp
         return render_template_string(LOGIN_HTML, user=username, error="Şifre yanlış")
-    if not authed:
-        return render_template_string(LOGIN_HTML, user=username, error=None)
+    if not authed: return render_template_string(LOGIN_HTML, user=username, error=None)
     return render_template_string(SITE_HTML, user=username)
 
 @flask_app.route("/u/<username>/admin")
 def site_admin(username):
     if username not in db["sites"]: return "Yok", 404
     site = db["sites"][username]
-    if request.cookies.get("wrox_auth") != site["pw"]:
-        return redirect(f"/u/{username}")
+    if request.cookies.get("wrox_auth") != site["pw"]: return redirect(f"/u/{username}")
     keys = db["keys"].get(username, {})
     key_rows = ""
     for k, v in keys.items():
@@ -208,7 +218,7 @@ def site_admin(username):
     <div class="card">
       <h2 style="margin-bottom:16px">🔑 API Key Yönetimi</h2>
       <form method="POST" action="/u/{username}/admin/key" style="margin-bottom:16px">
-        <div class="box"><input name="key" placeholder="Key ismi (örn: test1)" required><button class="btn" type="submit">Key Aç</button></div>
+        <div class="box"><input name="key" placeholder="Key ismi" required><button class="btn" type="submit">Key Aç</button></div>
       </form>
       {key_rows or '<p style="color:#555">Henüz key yok</p>'}
       <form method="POST" action="/u/{username}/admin/maint" style="margin-top:16px">
@@ -313,26 +323,20 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer()
     d = q.data; u = q.from_user
-
     if d == "menu":
         await q.edit_message_text("🤖 <b>WROX Sorgu Botu</b>", reply_markup=main_menu(u.id == ADMIN_ID), parse_mode="HTML")
         return ConversationHandler.END
-
     if d == "createsite":
-        await q.edit_message_text("🌐 Site adı gir (örn: <code>ahmet123</code>):", parse_mode="HTML")
+        await q.edit_message_text("🌐 Site adı gir:", parse_mode="HTML")
         return STATE_SITENAME
-
     if d == "admin" and u.id == ADMIN_ID:
-        kb = [
-            [InlineKeyboardButton("İstatistik 📊", callback_data="adm_stats")],
-            [InlineKeyboardButton("Kullanıcılar 👥", callback_data="adm_users")],
-            [InlineKeyboardButton("Siteler 🌐", callback_data="adm_sites")],
-            [InlineKeyboardButton("IP Al 📍", callback_data="adm_ip")],
-            [InlineKeyboardButton("Menüye Dön ⬅️", callback_data="menu")],
-        ]
+        kb = [[InlineKeyboardButton("İstatistik 📊", callback_data="adm_stats")],
+              [InlineKeyboardButton("Kullanıcılar 👥", callback_data="adm_users")],
+              [InlineKeyboardButton("Siteler 🌐", callback_data="adm_sites")],
+              [InlineKeyboardButton("IP Al 📍", callback_data="adm_ip")],
+              [InlineKeyboardButton("Menüye Dön ⬅️", callback_data="menu")]]
         await q.edit_message_text("🛠 <b>Admin Panel</b>", reply_markup=InlineKeyboardMarkup(kb), parse_mode="HTML")
         return ConversationHandler.END
-
     if d.startswith("adm_"):
         if d == "adm_stats":
             s = db["stats"].get("total", 0)
@@ -352,13 +356,11 @@ async def button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             except Exception as e:
                 await q.edit_message_text(f"❌ IP alınamadı: {e}")
         return ConversationHandler.END
-
     if d == "adsoyad":
         ctx.user_data["tip"] = "adsoyad"
         await q.edit_message_text("👤 <b>Adı gir:</b>", parse_mode="HTML",
                                   reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Menüye Dön ⬅️", callback_data="menu")]]))
         return STATE_AD
-
     ctx.user_data["tip"] = d
     await q.edit_message_text(f"📝 Değer gir ({d}):", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Menüye Dön ⬅️", callback_data="menu")]]))
     return STATE_QUERY
@@ -366,8 +368,7 @@ async def button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def site_name_h(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     name = update.message.text.strip().lower()
     if not name.isalnum() or len(name) < 3 or name in db["sites"]:
-        await update.message.reply_text("❌ Geçersiz veya alınmış. Tekrar:")
-        return STATE_SITENAME
+        await update.message.reply_text("❌ Geçersiz veya alınmış. Tekrar:"); return STATE_SITENAME
     ctx.user_data["sitename"] = name
     await update.message.reply_text("🔒 Şifre belirle:")
     return STATE_SITEPW
@@ -375,20 +376,16 @@ async def site_name_h(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def site_pw_h(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     pw = update.message.text.strip()
     if len(pw) < 4:
-        await update.message.reply_text("❌ En az 4 karakter:")
-        return STATE_SITEPW
+        await update.message.reply_text("❌ En az 4 karakter:"); return STATE_SITEPW
     name = ctx.user_data["sitename"]
     db["sites"][name] = {"pw": hash_pw(pw), "owner": update.effective_user.id, "created": time.time(), "maint": False}
     save_db()
-    base = get_base_url()
-    link = f"{base}/u/{name}"
+    link = f"{get_base_url()}/u/{name}"
     await update.message.reply_text(
         f"✅ Site hazır!\n🌐 {link}\n🔒 Şifre: <code>{pw}</code>\n\nAdmin panel: {link}/admin",
         parse_mode="HTML",
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("Siteyi Aç 🌐", url=link)],
-            [InlineKeyboardButton("Menüye Dön ⬅️", callback_data="menu")]
-        ])
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Siteyi Aç 🌐", url=link)],
+                                           [InlineKeyboardButton("Menüye Dön ⬅️", callback_data="menu")]])
     )
     return ConversationHandler.END
 
@@ -435,5 +432,6 @@ def run_web():
     flask_app.run(host="0.0.0.0", port=PORT)
 
 if __name__ == "__main__":
-    threading.Thread(target=run_web, daemon=True).start()
-    run_bot()
+    threading.Thread(target=keep_alive_loop, daemon=True).start()  # 5 dk ping
+    threading.Thread(target=run_web, daemon=True).start()         # Flask
+    run_bot()                                                     # Bot
