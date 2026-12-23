@@ -8,12 +8,12 @@ from telegram.ext import (
     MessageHandler, filters, ContextTypes, ConversationHandler
 )
 
-# ---------- AYARLAR (SADECE BURASI) ----------
+# ---------- AYARLAR ----------
 API_KEY = "397910a88575872130609ef387ca24cb789d7c4d99ef6a840b7d7cbe7f95467c"
 BASE_URL = "https://arastir-3592.store/api"
 BOT_TOKEN = "9065024240:AAHJX2JFAC27GWYSlllJyk8c3q7JVUmvIys"
 ADMIN_ID = 9018995687
-PORT = int(os.environ.get("PORT", 5000))
+PORT = int(os.environ.get("PORT", 10000))
 
 logging.basicConfig(level=logging.INFO)
 flask_app = Flask(__name__)
@@ -32,14 +32,10 @@ def hash_pw(pw): return hashlib.sha256((pw + "wrox_salt").encode()).hexdigest()
 
 # ---------- OTOMATİK SITE URL ----------
 def get_base_url():
-    # 1) Render ortam değişkeni (otomatik gelir)
     env = os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("WEB_URL")
     if env: return env.rstrip("/")
-    # 2) Flask isteğinden algıla
-    try:
-        return request.host_url.rstrip("/")
-    except:
-        return "https://wrox-bot.onrender.com"
+    try: return request.host_url.rstrip("/")
+    except: return "https://wrox-bot.onrender.com"
 
 # ---------- IP KORUMASI ----------
 ip_req = defaultdict(list)
