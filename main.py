@@ -30,29 +30,27 @@ db = load_db()
 def save_db(): json.dump(db, open(DB_FILE, "w"), ensure_ascii=False, indent=2)
 def hash_pw(pw): return hashlib.sha256((pw + "wrox_salt").encode()).hexdigest()
 
-# ---------- OTOMATİK SITE URL ----------
 def get_base_url():
     env = os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("WEB_URL")
     if env: return env.rstrip("/")
     try: return request.host_url.rstrip("/")
-    except: return "https://wrox-bot.onrender.com"
+    except: return "https://sorgubot-4jul.onrender.com"
 
-# ---------- 5 DAKİKADA BİR KONTROL (RENDER UYANIK TUTMA) ----------
+# ---------- 5 DAKİKADA BİR KEEP-ALIVE ----------
 def keep_alive_loop():
-    time.sleep(15)
+    time.sleep(20)
     while True:
         try:
             url = get_base_url()
             r = requests.get(url, timeout=10)
             logging.info(f"[KEEP-ALIVE] {url} -> {r.status_code}")
         except Exception as e:
-            logging.warning(f"[KEEP-ALIVE] Hata: {e}")
-        time.sleep(300)  # 5 dakika (300 saniye)
+            logging.warning(f"[KEEP-ALIVE] {e}")
+        time.sleep(300)
 
 # ---------- IP KORUMASI ----------
 ip_req = defaultdict(list)
 blocked_ips = set()
-
 def check_ip(ip):
     if db.get("maint"): abort(503, "Bakım modu")
     if ip in blocked_ips: abort(403, "IP engelli")
@@ -62,7 +60,7 @@ def check_ip(ip):
         blocked_ips.add(ip); abort(429, "Limit")
     ip_req[ip].append(now)
 
-# ---------- HTML / CSS ----------
+# ---------- HTML/CSS ----------
 BASE_CSS = """<style>
 *{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 body{background:#000;color:#fff;min-height:100vh}
@@ -426,12 +424,14 @@ def run_bot():
     )
     app.add_handler(CommandHandler("start", start))
     app.add_handler(conv)
-    app.run_polling()
+    app.run_polling(close_loop=False)
 
 def run_web():
     flask_app.run(host="0.0.0.0", port=PORT)
 
 if __name__ == "__main__":
-    threading.Thread(target=keep_alive_loop, daemon=True).start()  # 5 dk ping
-    threading.Thread(target=run_web, daemon=True).start()         # Flask
-    run_bot()                                                     # Bot
+    threading.Thread(target=keep_alive_loop, daemon=True).start()
+    threading.Thread(target=run_web, daemon=True).start()
+    run_bot()
+    while True:
+        time.sleep(60)
