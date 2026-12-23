@@ -36,17 +36,36 @@ def get_base_url():
     try: return request.host_url.rstrip("/")
     except: return "https://sorgubot-4jul.onrender.com"
 
-# ---------- 5 DAKİKADA BİR KEEP-ALIVE ----------
+# ---------- 4 DAKİKADA BİR KEEP-ALIVE (RENDER UYUMASIN) ----------
 def keep_alive_loop():
-    time.sleep(20)
+    time.sleep(15)
     while True:
         try:
             url = get_base_url()
-            r = requests.get(url, timeout=10)
+            r = requests.get(url, timeout=15)
             logging.info(f"[KEEP-ALIVE] {url} -> {r.status_code}")
         except Exception as e:
             logging.warning(f"[KEEP-ALIVE] {e}")
-        time.sleep(300)
+        time.sleep(240)  # 4 dakika
+
+# ---------- GÜÇLÜ API ÇAĞRISI (TEKRAR DENEMELİ) ----------
+def call_api(endpoint, params=None):
+    headers = {"Authorization": f"Bearer {API_KEY}"}
+    for attempt in range(2):  # 2 kez dene
+        try:
+            r = requests.get(f"{BASE_URL}{endpoint}", headers=headers, params=params or {}, timeout=30)
+            if r.status_code == 401: return {"hata": "API anahtarı geçersiz"}
+            if r.status_code == 403: return {"hata": "IP whitelist reddi (403) - Render IP'sini panele ekle"}
+            if r.status_code == 404: return {"hata": "Kayıt yok"}
+            if r.status_code == 429: return {"hata": "Limit aşıldı"}
+            r.raise_for_status()
+            return r.json()
+        except requests.Timeout:
+            if attempt == 1: return {"hata": "API zaman aşımı (30sn)"}
+            time.sleep(1)
+        except Exception as e:
+            if attempt == 1: return {"hata": f"İstek hatası: {e}"}
+            time.sleep(1)
 
 # ---------- IP KORUMASI ----------
 ip_req = defaultdict(list)
@@ -56,7 +75,7 @@ def check_ip(ip):
     if ip in blocked_ips: abort(403, "IP engelli")
     now = time.time()
     ip_req[ip] = [t for t in ip_req[ip] if now - t < 60]
-    if len(ip_req[ip]) > 40:
+    if len(ip_req[ip]) > 60:
         blocked_ips.add(ip); abort(429, "Limit")
     ip_req[ip].append(now)
 
@@ -136,7 +155,12 @@ SITE_HTML = """<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="view
   <div class="hero"><h1>{{ user }}</h1><p>WROX ÖZEL PANEL</p></div>
   <div class="card">
     <div class="sel"><div class="ic" id="sIco">🔍</div><div><small>SEÇİLEN SORGU</small><strong id="sName">TC Sorgu</strong></div></div>
-    <div class="box"><input id="val" placeholder="TC (11 hane)"><button class="btn" id="go">Sorgula</button></div>
+    <div class="box" id="tekBox"><input id="val" placeholder="TC (11 hane)"><button class="btn" id="go">Sorgula</button></div>
+    <div class="box" id="adBox" style="display:none;flex-direction:column">
+      <input id="adVal" placeholder="Ad">
+      <input id="soyadVal" placeholder="Soyad">
+      <button class="btn" id="goAd">Sorgula</button>
+    </div>
     <div class="res" id="res"></div>
   </div>
 </div>
@@ -145,36 +169,57 @@ SITE_HTML = """<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="view
 const ham=document.getElementById('ham'),side=document.getElementById('side'),ov=document.getElementById('ov');
 function tog(){ham.classList.toggle('open');side.classList.toggle('open');ov.classList.toggle('show')}
 ham.onclick=tog;ov.onclick=tog;
-const ph={tc:'TC (11 hane)',adsoyad:'Ad Soyad',aile:'TC (11 hane)',sulale:'TC (11 hane)',cocuk:'TC (11 hane)',adres:'TC (11 hane)',gsmtc:'GSM (5XXXXXXXXX)',tcgsm:'TC (11 hane)',isyeri:'TC (11 hane)',tapu:'TC (11 hane)'};
-let tip='tc', ad='';
+const ph={tc:'TC (11 hane)',aile:'TC (11 hane)',sulale:'TC (11 hane)',cocuk:'TC (11 hane)',adres:'TC (11 hane)',gsmtc:'GSM (5XXXXXXXXX)',tcgsm:'TC (11 hane)',isyeri:'TC (11 hane)',tapu:'TC (11 hane)'};
+let tip='tc';
 function sel(el){
   document.querySelectorAll('.nav-item').forEach(x=>x.classList.remove('active'));
   el.classList.add('active');tip=el.dataset.t;
   document.getElementById('sIco').textContent=el.dataset.i;
   document.getElementById('sName').textContent=el.dataset.n;
-  document.getElementById('val').placeholder=ph[tip];
-  document.getElementById('val').value='';
   document.getElementById('res').classList.remove('show');
-  ad='';
+  if(tip==='adsoyad'){
+    document.getElementById('tekBox').style.display='none';
+    document.getElementById('adBox').style.display='flex';
+    document.getElementById('adVal').value='';
+    document.getElementById('soyadVal').value='';
+  } else {
+    document.getElementById('tekBox').style.display='flex';
+    document.getElementById('adBox').style.display='none';
+    document.getElementById('val').placeholder=ph[tip]||'Değer gir';
+    document.getElementById('val').value='';
+  }
   tog();
 }
 document.querySelectorAll('.nav-item[data-t]').forEach(x=>x.onclick=()=>sel(x));
 sel(document.querySelector('.nav-item[data-t="tc"]'));
-document.getElementById('go').onclick=async()=>{
-  let v=document.getElementById('val').value.trim();
-  if(!v)return alert('Değer gir');
-  if(tip==='adsoyad' && !ad){
-    ad=v; document.getElementById('val').value='';
-    document.getElementById('val').placeholder='Soyad gir'; return;
-  }
-  if(tip==='adsoyad' && ad){ v=ad+' '+v; ad=''; }
-  const r=document.getElementById('res');r.classList.add('show');r.textContent='⏳ Sorgulanıyor...';
+
+async function sorgula(tip, deger){
+  const r=document.getElementById('res');
+  r.classList.add('show'); r.textContent='⏳ Sorgulanıyor...';
   try{
-    const x=await fetch('/api/sorgu',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tip,deger:v,site:"{{ user }}"})});
-    const d=await x.json();r.textContent=d.hata?'❌ '+d.hata:JSON.stringify(d,null,2);
-  }catch(e){r.textContent='❌ '+e.message}
+    const x=await fetch('/api/sorgu',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({tip,deger,site:"{{ user }}"})
+    });
+    const d=await x.json();
+    r.textContent=d.hata?'❌ '+d.hata:JSON.stringify(d,null,2);
+  }catch(e){r.textContent='❌ Bağlantı hatası: '+e.message}
+}
+
+document.getElementById('go').onclick=()=>{
+  const v=document.getElementById('val').value.trim();
+  if(!v)return alert('Değer gir');
+  sorgula(tip,v);
+};
+document.getElementById('goAd').onclick=()=>{
+  const ad=document.getElementById('adVal').value.trim();
+  const soyad=document.getElementById('soyadVal').value.trim();
+  if(!ad||!soyad)return alert('Ad ve soyadı gir');
+  sorgula('adsoyad', ad+' '+soyad);
 };
 document.getElementById('val').onkeypress=e=>{if(e.key==='Enter')document.getElementById('go').click()};
+document.getElementById('soyadVal').onkeypress=e=>{if(e.key==='Enter')document.getElementById('goAd').click()};
 </script></body></html>"""
 
 # ---------- ROUTES ----------
@@ -261,32 +306,15 @@ def api_sorgu():
     eps = {"tc": f"/tc/{deger}", "aile": f"/aile/{deger}", "sulale": f"/sulale/{deger}",
            "cocuk": f"/cocuk/{deger}", "adres": f"/adres/{deger}", "tcgsm": f"/tcgsm/{deger}",
            "isyeri": f"/isyeri/{deger}", "tapu": f"/tapu/{deger}", "gsmtc": f"/gsmtc/{deger}"}
-    try:
-        h = {"Authorization": f"Bearer {API_KEY}"}
-        if tip in eps: r = requests.get(f"{BASE_URL}{eps[tip]}", headers=h, timeout=15)
-        elif tip == "adsoyad":
-            p = deger.split()
-            if len(p) < 2: return jsonify({"hata": "Ad Soyad ayrı"}), 400
-            r = requests.get(f"{BASE_URL}/adsoyad", headers=h, params={"ad": p[0], "soyad": " ".join(p[1:])}, timeout=15)
-        else: return jsonify({"hata": "Bilinmeyen"}), 400
-        if r.status_code == 401: return jsonify({"hata": "API anahtarı geçersiz"})
-        if r.status_code == 403: return jsonify({"hata": "IP whitelist reddi (403)"})
-        if r.status_code == 404: return jsonify({"hata": "Kayıt yok"})
-        if r.status_code == 429: return jsonify({"hata": "Limit aşıldı"})
-        return jsonify(r.json())
-    except Exception as e: return jsonify({"hata": str(e)})
+    if tip in eps: res = call_api(eps[tip])
+    elif tip == "adsoyad":
+        p = deger.split()
+        if len(p) < 2: return jsonify({"hata": "Ad Soyad ayrı"}), 400
+        res = call_api("/adsoyad", {"ad": p[0], "soyad": " ".join(p[1:])})
+    else: return jsonify({"hata": "Bilinmeyen"}), 400
+    return jsonify(res)
 
 # ---------- BOT ----------
-def call_api(endpoint, params=None):
-    try:
-        r = requests.get(f"{BASE_URL}{endpoint}", headers={"Authorization": f"Bearer {API_KEY}"}, params=params or {}, timeout=15)
-        if r.status_code == 401: return {"hata": "API anahtarı geçersiz"}
-        if r.status_code == 403: return {"hata": "IP whitelist reddi (403)"}
-        if r.status_code == 404: return {"hata": "Kayıt yok"}
-        if r.status_code == 429: return {"hata": "Limit aşıldı"}
-        return r.json()
-    except Exception as e: return {"hata": str(e)}
-
 def fmt(data):
     if isinstance(data, dict) and "hata" in data: return f"❌ {data['hata']}"
     if not data: return "❌ Kayıt yok"
